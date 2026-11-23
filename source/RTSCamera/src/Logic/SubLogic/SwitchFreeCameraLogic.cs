@@ -1,4 +1,4 @@
-﻿using HarmonyLib;
+using HarmonyLib;
 using MissionSharedLibrary.Utilities;
 using RTSCamera.CampaignGame.Behavior;
 using RTSCamera.Config;
@@ -50,8 +50,6 @@ namespace RTSCamera.Logic.SubLogic
         private bool _isSwitchCameraKeyPressedLastTick = false;
         private bool _shouldShowFastForwardInHideoutPromptInThisMission = false;
         public bool FastForwardHideoutNextTick = false;
-        private bool _openOrderUINextTick = false;
-        private bool _refreshOrdersNextTick = false;
 
         private static FieldInfo _initialPlayerAgent = null;
 
@@ -409,9 +407,10 @@ namespace RTSCamera.Logic.SubLogic
             }
             if (_tryToPilotShipNextTick)
             {
-                TryToContinuePilotShip(_shipControllerToPilot);
+                var standingPoint = _shipControllerToPilot;
                 _tryToPilotShipNextTick = false;
                 _shipControllerToPilot = null;
+                TryToContinuePilotShip(standingPoint);
             }
             else if (_switchToAgentNextTick)
             {
@@ -419,13 +418,6 @@ namespace RTSCamera.Logic.SubLogic
                 _shipControllerToPilot = null;
                 _switchToAgentNextTick = false;
                 SwitchToAgent();
-            }
-            else if (_openOrderUINextTick)
-            {
-                _openOrderUINextTick = false;
-                _refreshOrdersNextTick = false;
-                _shouldIgnoreNextOrderViewOpenEvent = true;
-                Patch_MissionOrderVM.OpenToggleOrder(Utility.GetMissionOrderVM(Mission), false, false);
             }
 
             if (_shouldIgnoreNextOrderViewOpenEvent)
@@ -439,11 +431,6 @@ namespace RTSCamera.Logic.SubLogic
 
                 SwitchToFreeCamera();
                 Utilities.Utility.FastForwardInHideout(Mission);
-            }
-            if (_refreshOrdersNextTick)
-            {
-                _refreshOrdersNextTick = false;
-                RefreshOrders();
             }
 
             _updatePlayerFormationTime += dt;
@@ -481,7 +468,7 @@ namespace RTSCamera.Logic.SubLogic
                     }
                     return;
                 }
-                SwitchToAgent();
+                SwitchToAgent(!toggleOrderUI || !_config.OrderOnSwitchingCamera || _skipClosingUIOnSwitchingCamera);
             }
             else
             {
@@ -522,7 +509,7 @@ namespace RTSCamera.Logic.SubLogic
                     {
                         // If order UI is already shown when switch to free camera,
                         // we will not close it when switching to agent camera.
-                        if (dataSource.IsToggleOrderShown || _openOrderUINextTick)
+                        if (dataSource.IsToggleOrderShown)
                         {
                             _skipClosingUIOnSwitchingCamera = true;
                         }
@@ -536,7 +523,6 @@ namespace RTSCamera.Logic.SubLogic
                     {
                         if (!_skipClosingUIOnSwitchingCamera)
                         {
-                            SetOpenToggleUINextTick(false);
                             Patch_MissionOrderVM.TryCloseToggleOrder(dataSource);
                         }
                         else
@@ -751,7 +737,7 @@ namespace RTSCamera.Logic.SubLogic
             }
         }
 
-        private void SwitchToAgent()
+        private void SwitchToAgent(bool refreshOrders = true)
         {
             if (!IsSpectatorCamera)
                 return;
@@ -799,9 +785,9 @@ namespace RTSCamera.Logic.SubLogic
                     _shipControllerToPilot = usableMissionObject;
                 }
 
-                if (Mission.IsOrderMenuOpen)
+                if (refreshOrders && !_tryToPilotShipNextTick && Mission.IsOrderMenuOpen)
                 {
-                    RefreshOrders();
+                    Patch_MissionOrderVM.TryRefreshVisibleOrders(Utility.GetMissionOrderVM(Mission));
                 }
             }
         }
@@ -810,6 +796,8 @@ namespace RTSCamera.Logic.SubLogic
         {
             if (IsSpectatorCamera)
                 return;
+            _tryToPilotShipNextTick = false;
+            _shipControllerToPilot = null;
             IsSpectatorCamera = true;
             if (!Utility.IsPlayerDead())
             {
@@ -825,34 +813,41 @@ namespace RTSCamera.Logic.SubLogic
             Utility.DisplayLocalizedText("str_rts_camera_switch_to_free_camera");
             if (Mission.IsOrderMenuOpen && Mission.IsNavalBattle)
             {
-                RefreshOrders();
+                Patch_MissionOrderVM.TryRefreshVisibleOrders(Utility.GetMissionOrderVM(Mission));
             }
         }
 
         private void TryToContinuePilotShip(UsableMissionObject shipControllerMachineStandingPoint)
         {
-            var ship = Utilities.Utility.GetAgentSteppedShip(Mission.MainAgent);
-            if (ship == null)
+            if (IsSpectatorCamera || Mission.Current != Mission || Mission.MissionEnded ||
+                Mission.MainAgent == null || !Mission.MainAgent.IsActive() || Mission.MainAgent.Health <= 0f)
                 return;
-
-            // verify that it's the same ship
-            var shipControllerMachine = Utilities.Utility.GetShipControllerMachine(ship);
-            if (shipControllerMachine == null || shipControllerMachine.PilotStandingPoint != shipControllerMachineStandingPoint)
-                return;
-            var isShipAIControlled = (bool)AccessTools.Property("NavalDLC.Missions.Objects.MissionShip:IsAIControlled").GetValue(ship);
-            // if the ship is AI controlled, don't pilot the ship to avoid interrupting AI control.
-            if (!isShipAIControlled)
+            try
             {
-                DeselectPlayerShipFromMixedSelection(ship);
-                // Referencing MissionMainAgentInteractionComponent.FocusStateCheckTick
-                if (!Mission.MainAgent.IsUsingGameObject && Mission.MainAgent.IsAbleToUseMachine() && !(shipControllerMachineStandingPoint is SpawnedItemEntity) && Mission.MainAgent.ObjectHasVacantPosition(shipControllerMachineStandingPoint))
+                var ship = Utilities.Utility.GetAgentSteppedShip(Mission.MainAgent);
+                if (ship == null)
+                    return;
+
+                // verify that it's the same ship
+                var shipControllerMachine = Utilities.Utility.GetShipControllerMachine(ship);
+                if (shipControllerMachine == null || shipControllerMachine.PilotStandingPoint != shipControllerMachineStandingPoint)
+                    return;
+                var isShipAIControlled = (bool)AccessTools.Property("NavalDLC.Missions.Objects.MissionShip:IsAIControlled").GetValue(ship);
+                // if the ship is AI controlled, don't pilot the ship to avoid interrupting AI control.
+                if (!isShipAIControlled)
                 {
-                    Mission.MainAgent.HandleStartUsingAction(shipControllerMachineStandingPoint, -1);
+                    DeselectPlayerShipFromMixedSelection(ship);
+                    // Referencing MissionMainAgentInteractionComponent.FocusStateCheckTick
+                    if (!Mission.MainAgent.IsUsingGameObject && Mission.MainAgent.IsAbleToUseMachine() && !(shipControllerMachineStandingPoint is SpawnedItemEntity) && Mission.MainAgent.ObjectHasVacantPosition(shipControllerMachineStandingPoint))
+                    {
+                        Mission.MainAgent.HandleStartUsingAction(shipControllerMachineStandingPoint, -1);
+                    }
                 }
-                if (Mission.IsOrderMenuOpen)
-                {
-                    RefreshOrders();
-                }
+            }
+            finally
+            {
+                if (!IsSpectatorCamera)
+                    Patch_MissionOrderVM.TryRefreshVisibleOrders(Utility.GetMissionOrderVM(Mission));
             }
         }
 
@@ -873,30 +868,5 @@ namespace RTSCamera.Logic.SubLogic
             }
         }
 
-        public void RefreshOrders()
-        {
-            var missionOrderVM = Utility.GetMissionOrderVM(Mission);
-            if (missionOrderVM != null)
-            {
-                _skipSwitchingCameraOnOrderingFinished = true;
-                // allow it to be actually closed.
-                Patch_MissionOrderVM.TryCloseToggleOrder(missionOrderVM);
-                _shouldIgnoreNextOrderViewOpenEvent = true;
-#if DEBUG
-                Utility.DisplayMessage("Refreshing orders");
-#endif
-                SetOpenToggleUINextTick(true);
-            }
-        }
-
-        public void SetOpenToggleUINextTick(bool shouldOpenUI)
-        {
-            _openOrderUINextTick = shouldOpenUI;
-        }
-
-        public void SetRefreshOrdersNextTick(bool shouldRefreshOrders)
-        {
-            _refreshOrdersNextTick = shouldRefreshOrders;
-        }
     }
 }

@@ -2,10 +2,13 @@
 using MissionSharedLibrary.Utilities;
 using RTSCamera.Config;
 using RTSCamera.Logic;
+using RTSCamera.Patch.Fix;
 using System.Reflection;
+using TaleWorlds.Core;
 using TaleWorlds.InputSystem;
 using TaleWorlds.Localization;
 using TaleWorlds.MountAndBlade;
+using TaleWorlds.MountAndBlade.ViewModelCollection.Order;
 using TaleWorlds.MountAndBlade.ViewModelCollection.Order.Visual;
 
 namespace RTSCamera.Patch.Naval
@@ -53,11 +56,15 @@ namespace RTSCamera.Patch.Naval
         }
 
         private static MethodInfo _afterSetOrder = AccessTools.Method("TaleWorlds.MountAndBlade.OrderController:AfterSetOrder");
+        private MissionOrderVM _orderMenuToRestore;
 
         public override void ExecuteOrder(
           OrderController orderController,
           VisualOrderExecutionParameters executionParameters)
         {
+            var menu = Utility.GetMissionOrderVM(Mission.Current);
+            _orderMenuToRestore = CanRefreshShipOrders() && !Patch_MissionOrderVM.ShouldKeepOpen() &&
+                menu?.IsToggleOrderShown == true && Patch_MissionOrderVM.HasCommandAuthority(menu) ? menu : null;
             if (GetActiveState(orderController) == OrderState.Active)
             {
                 Patch_MissionShip.ShouldAIControlPlayerShipInPlayerMode = false;
@@ -77,8 +84,45 @@ namespace RTSCamera.Patch.Naval
                     orderController.SetOrder(OrderType.AIControlOn);
                 }
             }
-            if (!Input.IsGamepadActive && !(RTSCameraLogic.Instance?.SwitchFreeCameraLogic.IsSpectatorCamera ?? false))
-                RTSCameraLogic.Instance?.SwitchFreeCameraLogic.RefreshOrders();
+        }
+
+        public void OnOrderExecuted(MissionOrderVM executedMenu)
+        {
+            var menu = _orderMenuToRestore;
+            _orderMenuToRestore = null;
+            if (menu == null || menu != executedMenu)
+                return;
+            if (menu.IsToggleOrderShown)
+                Patch_MissionOrderVM.TryRefreshVisibleOrders(menu);
+            else
+                Patch_MissionOrderVM.TryOpenAfterRefresh(Mission.Current, menu);
+        }
+
+        public static bool CanRefreshShipOrders()
+        {
+            return !Input.IsGamepadActive && Mission.Current?.IsNavalBattle == true &&
+                !(RTSCameraLogic.Instance?.SwitchFreeCameraLogic.IsSpectatorCamera ?? false);
+        }
+
+        public static void RefreshOrdersIfShipControlChanged(MissionOrderVM vm)
+        {
+            if (!CanRefreshShipOrders() || vm?.IsToggleOrderShown != true ||
+                Mission.Current.MissionEnded || Mission.Current.Mode == MissionMode.Deployment || vm.TroopController.IsTransferActive ||
+                !Patch_MissionOrderVM.HasCommandAuthority(vm) || Patch_MissionOrderVM.HasBeenClosedInThisTick)
+                return;
+
+            bool hasToggle = false, hasShipOrders = false, hasTroopOrders = false;
+            foreach (var set in vm.OrderSets)
+            {
+                hasToggle |= set.OrderSet.StringId == "order_soldier_pilot_ship";
+                hasShipOrders |= set.OrderSet.StringId == "order_movement_skirmish";
+                hasTroopOrders |= set.OrderSet.StringId == "naval_troop_defend_ship_order";
+            }
+            if (!hasToggle || hasShipOrders == hasTroopOrders ||
+                hasShipOrders == Patch_NavalDLCHelpers.IsShipOrderAvailable())
+                return;
+
+            Patch_MissionOrderVM.TryRefreshVisibleOrders(vm);
         }
 
         protected override string GetIconId()

@@ -27,6 +27,7 @@ namespace RTSCamera.Patch.Fix
         private static int _authorizedCloseDepth;
         public static bool HasBeenClosedInThisTick = false;
         public static bool UpdateOrderUIOnOrderExecutedHasBeenCalled = false;
+        private static MissionOrderVM _orderMenuToRefresh;
 
         private static bool _patched;
         public static bool Patch(Harmony harmony)
@@ -203,6 +204,47 @@ namespace RTSCamera.Patch.Fix
         public static void Postfix_OnOrderExecuted(MissionOrderVM __instance, OrderItemVM orderItem)
         {
             UpdateOrderUIOnOrderExecuted(__instance);
+            if (orderItem?.Order is Naval.NavalToggleShipOrderOrder toggle)
+                toggle.OnOrderExecuted(__instance);
+        }
+
+        public static bool TryRefreshVisibleOrders(MissionOrderVM vm)
+        {
+            var mission = Mission.Current;
+            if (!CanRefreshOrders(mission, vm) || !vm.IsToggleOrderShown)
+                return false;
+            if (HasBeenClosedInThisTick)
+            {
+                _orderMenuToRefresh = vm;
+                return false;
+            }
+            _orderMenuToRefresh = null;
+            TryCloseToggleOrder(vm);
+            return TryOpenAfterRefresh(mission, vm);
+        }
+
+        public static void ProcessPendingOrderRefresh(MissionOrderVM currentMenu)
+        {
+            var menu = _orderMenuToRefresh;
+            _orderMenuToRefresh = null;
+            if (menu != null && menu == currentMenu)
+                TryRefreshVisibleOrders(menu);
+        }
+
+        public static bool TryOpenAfterRefresh(Mission mission, MissionOrderVM vm)
+        {
+            if (!CanRefreshOrders(mission, vm) || vm.IsToggleOrderShown)
+                return false;
+            OpenToggleOrder(vm, false, false);
+            return vm.IsToggleOrderShown;
+        }
+
+        private static bool CanRefreshOrders(Mission mission, MissionOrderVM vm)
+        {
+            return mission != null && Mission.Current == mission && !mission.MissionEnded &&
+                mission.Mode != MissionMode.Deployment && vm != null &&
+                Utility.GetMissionOrderVM(mission) == vm && !vm.TroopController.IsTransferActive &&
+                HasCommandAuthority(vm);
         }
 
         public static void Postfix_OnTransferFinished(MissionOrderVM __instance)
@@ -241,6 +283,8 @@ namespace RTSCamera.Patch.Fix
                 // Never replay a selected order while the player has no authority.
                 applySelectedOrders = false;
                 AllowClosingOrderUI = false;
+                if (_orderMenuToRefresh == __instance)
+                    _orderMenuToRefresh = null;
                 __result = false;
                 return true;
             }
@@ -256,6 +300,8 @@ namespace RTSCamera.Patch.Fix
                 }
                 if (!shouldKeepOpen && !HasBeenClosedInThisTick)
                 {
+                    if (_orderMenuToRefresh == __instance)
+                        _orderMenuToRefresh = null;
 #if DEBUG
                     Utility.DisplayMessage("order ui closed");
 #endif
