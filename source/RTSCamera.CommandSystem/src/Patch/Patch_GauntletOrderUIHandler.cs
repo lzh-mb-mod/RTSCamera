@@ -52,6 +52,7 @@ namespace RTSCamera.CommandSystem.Patch
                 harmony.Patch(
                 typeof(GauntletOrderUIHandler).GetMethod("TickInput",
                     BindingFlags.NonPublic | BindingFlags.Instance),
+                    prefix: new HarmonyMethod(typeof(Patch_GauntletOrderUIHandler).GetMethod(nameof(Prefix_TickInput), BindingFlags.Static | BindingFlags.NonPublic)),
                     transpiler: new HarmonyMethod(typeof(Patch_GauntletOrderUIHandler).GetMethod(
                         nameof(Transpile_TickInput), BindingFlags.Static | BindingFlags.Public)));
 
@@ -88,6 +89,31 @@ namespace RTSCamera.CommandSystem.Patch
             ApplyCommandQueueChange(codes);
             return codes.AsEnumerable();
 
+        }
+
+        private static bool Prefix_TickInput(GauntletOrderUIHandler __instance, ref bool ____isReceivingInput,
+            ref bool ____holdHandled, ref float ____holdTime, MissionOrderVM ____dataSource)
+        {
+            if (!TryExitOrderInteractionWithoutCommandAuthority(__instance))
+                return true;
+
+            ____isReceivingInput = false;
+            // Consume the old press through authority recovery; a release permits the next new press.
+            ____holdHandled = __instance.Input.IsGameKeyDown(87);
+            ____holdTime = 0f;
+            if (____dataSource != null)
+                ____dataSource.IsHolding = false;
+            return false;
+        }
+
+        private static bool TryExitOrderInteractionWithoutCommandAuthority(GauntletOrderUIHandler __instance)
+        {
+            if (__instance == null)
+                return false;
+
+            var dataSource = _dataSource.GetValue(__instance) as MissionOrderVM;
+            return __instance.Mission?.GetMissionBehavior<CommandSystemLogic>()?
+                .TryExitOrderInteractionWithoutCommandAuthority(dataSource) == true;
         }
 
         private static void ApplyCommandQueueChange(List<CodeInstruction> codes)
@@ -161,6 +187,9 @@ namespace RTSCamera.CommandSystem.Patch
 
         private static bool TryAddSelectedOrderToQueue(GauntletOrderUIHandler __instance)
         {
+            if (TryExitOrderInteractionWithoutCommandAuthority(__instance))
+                return true;
+
             if (__instance.Mission.IsNavalBattle)
                 return false;
             var dataSource = _dataSource.GetValue(__instance) as MissionOrderVM;
@@ -573,6 +602,8 @@ namespace RTSCamera.CommandSystem.Patch
         }
         public static void Postfix_OnMissionScreenTick(GauntletOrderUIHandler __instance, ref float ____latestDt, ref bool ____isReceivingInput, float dt, MissionOrderVM ____dataSource, GauntletLayer ____gauntletLayer, OrderTroopPlacer ____orderTroopPlacer, ref bool ____isTransferEnabled)
         {
+            TryExitOrderInteractionWithoutCommandAuthority(__instance);
+
             if (__instance != null && ____dataSource?.TroopController != null &&
                 ____gauntletLayer != null && ____orderTroopPlacer != null)
             {
