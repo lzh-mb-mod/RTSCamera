@@ -13,6 +13,18 @@ namespace RTSCamera.Patch.Naval
     public class Patch_MissionShipControlView
     {
         private static bool _patched;
+        private static Type _shipControlViewType;
+        private static PropertyInfo _controllerMachine;
+
+        public static bool IsShipCameraActive(Mission mission)
+        {
+            _shipControlViewType ??= AccessTools.TypeByName("NavalDLC.View.MissionViews.MissionShipControlView");
+            var view = Utility.GetMissionBehaviorOfType(mission, _shipControlViewType);
+            if (view == null)
+                return false;
+            _controllerMachine ??= AccessTools.Property(_shipControlViewType, "ControllerMachine");
+            return _controllerMachine == null || _controllerMachine.GetValue(view) != null;
+        }
         public static bool Patch(Harmony harmony)
         {
             try

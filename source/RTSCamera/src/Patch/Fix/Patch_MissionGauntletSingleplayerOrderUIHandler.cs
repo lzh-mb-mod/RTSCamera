@@ -311,6 +311,11 @@ namespace RTSCamera.Patch.Fix
             UpdateDragData(__instance, ____dataSource, ____gauntletLayer, ____orderTroopPlacer);
             UpdateMouseVisibility(__instance, ____dataSource, ____gauntletLayer, ref ____isTransferEnabled);
             UpdateOrderUIVisibility(__instance, ____dataSource, ____gauntletLayer);
+            if (____dataSource != null && __instance.IsValidForTick && ____gauntletLayer.IsActive)
+            {
+                Patch_MissionOrderVM.ProcessPendingOrderRefresh(____dataSource);
+                Naval.NavalToggleShipOrderOrder.RefreshOrdersIfShipControlChanged(____dataSource);
+            }
             Patch_MissionOrderVM.TickIsFirstCallToUpdateOrderUIOnOrderExecuted();
             //return true;
         }
@@ -329,6 +334,7 @@ namespace RTSCamera.Patch.Fix
 
         private static void UnregisterReload()
         {
+            Patch_MissionOrderVM.ProcessPendingOrderRefresh(null);
             if (_isInSwitchTeamEvent)
                 return;
             _uiHandler = null;

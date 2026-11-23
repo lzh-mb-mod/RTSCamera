@@ -1016,6 +1016,7 @@ namespace RTSCamera.View
             {
                 LeaveFromAgent();
             }
+            ElevatedCameraSubView.OnPreDisplayMissionTick();
         }
 
 
