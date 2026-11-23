@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using TaleWorlds.Core;
 using TaleWorlds.InputSystem;
 using TaleWorlds.MountAndBlade;
+using TaleWorlds.MountAndBlade.ViewModelCollection.Order;
 
 namespace RTSCamera.CommandSystem.Logic
 {
@@ -20,6 +21,7 @@ namespace RTSCamera.CommandSystem.Logic
         public readonly FormationColorSubLogicV2 OutlineColorSubLogic;
         public readonly FormationColorSubLogicV2 GroundMarkerColorSubLogic;
         private bool _isShowIndicatorsDown = false;
+        private bool _orderAuthorityLost;
         //private bool _followAttack = false;
 
         public CommandSystemLogic()
@@ -115,6 +117,49 @@ namespace RTSCamera.CommandSystem.Logic
         }
 
 
+        internal bool TryExitOrderInteractionWithoutCommandAuthority(MissionOrderVM orderVm)
+        {
+            var mission = Mission.Current;
+            if (mission == null || mission.Mode != MissionMode.Battle)
+            {
+                _orderAuthorityLost = false;
+                return false;
+            }
+            if (orderVm == null)
+                return false;
+
+            if (HasCommandAuthority(orderVm))
+            {
+                _orderAuthorityLost = false;
+                return false;
+            }
+
+            RTSCommandVisualOrder.ClearSelectTargetMode();
+            RTSCommandVisualOrder.IsFromClicking = false;
+            if (!_orderAuthorityLost)
+            {
+                _orderAuthorityLost = true;
+            }
+
+            // Transfer must be released before closing so the native deactivate path disables its layer.
+            if (orderVm.TroopController?.IsTransferActive == true)
+                orderVm.TroopController.ExecuteCancelTransfer();
+            if (orderVm.IsToggleOrderShown)
+                orderVm.TryCloseToggleOrder(applySelectedOrders: false);
+
+            return true;
+        }
+
+        private static bool HasCommandAuthority(MissionOrderVM orderVm)
+        {
+            if (orderVm == null || Agent.Main == null)
+                return false;
+
+            var team = orderVm.Team;
+            return team != null && team.HasBots && orderVm.PlayerHasAnyTroopUnderThem &&
+                   (team.IsPlayerGeneral || team.IsPlayerSergeant);
+        }
+
         public override void OnAfterMissionCreated()
         {
             base.OnAfterMissionCreated();
@@ -190,6 +235,9 @@ namespace RTSCamera.CommandSystem.Logic
             OutlineColorSubLogic.OnPreDisplayMissionTick(dt);
             GroundMarkerColorSubLogic.OnPreDisplayMissionTick(dt);
 
+            var orderVm = MissionSharedLibrary.Utilities.Utility.GetMissionOrderVM(Mission);
+            bool cannotIssueOrders = TryExitOrderInteractionWithoutCommandAuthority(orderVm);
+
             var combatHotKeyCategory = HotKeyManager.GetCategory("CombatHotKeyCategory");
             combatHotKeyCategory?.GetGameKey(GenericGameKeyContext.ShowIndicators);
             if (Mission.InputManager.IsGameKeyDown(GenericGameKeyContext.ShowIndicators))
@@ -211,6 +259,9 @@ namespace RTSCamera.CommandSystem.Logic
                 }
             }
 
+
+            if (cannotIssueOrders)
+                return;
 
             if (_config.AreVolleyRelatedFeaturesEnabled())
             {

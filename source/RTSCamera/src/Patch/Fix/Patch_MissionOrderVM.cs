@@ -4,6 +4,8 @@ using RTSCamera.Config;
 using RTSCamera.Logic;
 using RTSCamera.View;
 using System;
+using System.Reflection.Emit;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using TaleWorlds.Core;
@@ -22,6 +24,7 @@ namespace RTSCamera.Patch.Fix
 
         public static bool AllowEscape = true;
         public static bool AllowClosingOrderUI = false;
+        private static int _authorizedCloseDepth;
         public static bool HasBeenClosedInThisTick = false;
         public static bool UpdateOrderUIOnOrderExecutedHasBeenCalled = false;
 
@@ -47,7 +50,8 @@ namespace RTSCamera.Patch.Fix
                     typeof(MissionOrderVM).GetMethod(nameof(MissionOrderVM.OnEscape),
                         BindingFlags.Instance | BindingFlags.Public),
                     prefix: new HarmonyMethod(typeof(Patch_MissionOrderVM).GetMethod(nameof(Prefix_OnEscape),
-                        BindingFlags.Static | BindingFlags.Public)));
+                        BindingFlags.Static | BindingFlags.Public)),
+                    transpiler: new HarmonyMethod(typeof(Patch_MissionOrderVM).GetMethod(nameof(Transpile_OnEscape), BindingFlags.Static | BindingFlags.Public)));
                 harmony.Patch(
                     typeof(MissionOrderVM).GetMethod("OnOrderExecuted",
                         BindingFlags.Instance | BindingFlags.Public),
@@ -99,9 +103,18 @@ namespace RTSCamera.Patch.Fix
         //    AllowEscape = true;
         //}
 
+        public static bool HasCommandAuthority(MissionOrderVM __instance)
+        {
+            if (__instance == null || Agent.Main == null || Mission.Current == null)
+                return false;
+
+            var team = __instance.Team;
+            return team != null && team.HasBots && __instance.PlayerHasAnyTroopUnderThem &&
+                   (team.IsPlayerGeneral || team.IsPlayerSergeant);
+        }
+
         public static bool Prefix_OnEscape(MissionOrderVM __instance)
         {
-            AllowClosingOrderUI = AllowEscape;
             // Do nothing during draging camera using right mouse button.
             return AllowEscape;
             //if (!AllowEscape)
@@ -188,7 +201,7 @@ namespace RTSCamera.Patch.Fix
             // Keep orders UI open after transfer finished in free camera mode.
             //if (RTSCameraLogic.Instance?.SwitchFreeCameraLogic.IsSpectatorCamera == true && RTSCameraConfig.Get().KeepOrderUIOpenInFreeCamera ||
             //    RTSCameraLogic.Instance?.ElevatedCameraLogic.IsElevatedCameraEnabled == true && RTSCameraConfig.Get().KeepOrderUIOpenInElevatedCamera)
-            if (ShouldKeepOpen())
+            if (HasCommandAuthority(__instance) && ShouldKeepOpen())
             {
                 // Close and open again, to fix the issue that MissionGauntletSingleplayerOrderUIHandler.OnTransferFinished may disable it's scene layer.
                 // and cause Command System not highlighting the original formation.
@@ -202,7 +215,7 @@ namespace RTSCamera.Patch.Fix
 
         private static MethodInfo _OnOrderShownToggle = typeof(MissionOrderVM).GetMethod("OnOrderShownToggle", BindingFlags.Instance | BindingFlags.NonPublic);
 
-        public static bool Prefix_TryCloseToggleOrder(MissionOrderVM __instance, bool applySelectedOrders, ref bool __result, MissionOrderCallbacks ____callbacks)
+        public static bool Prefix_TryCloseToggleOrder(MissionOrderVM __instance, ref bool applySelectedOrders, ref bool __result, MissionOrderCallbacks ____callbacks)
         {
             // Since Bannerlord v1.3.x, there're several places that calls TryCloseToggleOrder:
             // 1. MissionOrderTroopControllerVM.OrderController_OnTroopOrderIssued
@@ -213,11 +226,21 @@ namespace RTSCamera.Patch.Fix
             // Prevent the order UI from being closed in certain condition, and only close once when needed.
             // For example, when giving Activate facing order by hotkey with alt key pressed in RTS Command,
             // GauntletOrderUIHandler.TickInput will close toggle order but RTS Command doesn't hope so.
+            if (!HasCommandAuthority(__instance))
+            {
+                // Without a commandable formation, Keep and the once-per-tick guard must not keep the menu open.
+                // Never replay a selected order while the player has no authority.
+                applySelectedOrders = false;
+                AllowClosingOrderUI = false;
+                __result = false;
+                return true;
+            }
+
             if (__instance.IsToggleOrderShown)
             {
                 bool shouldKeepOpen = RTSCameraLogic.Instance?.SwitchFreeCameraLogic.IsSpectatorCamera == true && RTSCameraLogic.Instance?.SwitchFreeCameraLogic.ShouldKeepOrderUIOpen == true && RTSCameraConfig.Get().KeepOrderUIOpenInFreeCamera;
                 //bool shouldKeepOpen = !AllowClosingOrderUI;
-                if (AllowClosingOrderUI)
+                if (AllowClosingOrderUI || _authorizedCloseDepth > 0)
                 {
                     AllowClosingOrderUI = false;
                     shouldKeepOpen = false;
@@ -258,10 +281,30 @@ namespace RTSCamera.Patch.Fix
 
         public static bool TryCloseToggleOrder(MissionOrderVM __instance, bool applySelectedOrders = false)
         {
-            AllowClosingOrderUI = true;
-            bool result = __instance?.TryCloseToggleOrder(applySelectedOrders) ?? false;
-            AllowClosingOrderUI = false;
-            return result;
+            ++_authorizedCloseDepth;
+            try
+            {
+                return __instance?.TryCloseToggleOrder(applySelectedOrders) ?? false;
+            }
+            finally
+            {
+                --_authorizedCloseDepth;
+            }
+        }
+
+        public static IEnumerable<CodeInstruction> Transpile_OnEscape(IEnumerable<CodeInstruction> instructions)
+        {
+            var codes = new List<CodeInstruction>(instructions);
+            var close = AccessTools.Method(typeof(MissionOrderVM), nameof(MissionOrderVM.TryCloseToggleOrder), new[] { typeof(bool) });
+            var authorizedClose = AccessTools.Method(typeof(Patch_MissionOrderVM), nameof(TryCloseToggleOrder), new[] { typeof(MissionOrderVM), typeof(bool) });
+            var calls = codes.Where(code => code.Calls(close)).ToList();
+            if (calls.Count != 1)
+                throw new InvalidOperationException("Expected one order menu close call in OnEscape.");
+            // The static wrapper takes the same instance and bool already on the stack.
+            // Mutating the existing instruction retains its labels and exception blocks.
+            calls[0].opcode = OpCodes.Call;
+            calls[0].operand = authorizedClose;
+            return codes;
         }
 
         public static void OpenToggleOrder(MissionOrderVM __instance, bool fromHold, bool displayMessage = true)
