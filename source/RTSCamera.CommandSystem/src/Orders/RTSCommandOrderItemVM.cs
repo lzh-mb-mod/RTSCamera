@@ -1,5 +1,6 @@
 ﻿using RTSCamera.CommandSystem.Patch;
 using System;
+using RTSCamera.CommandSystem.Logic;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.MountAndBlade.GauntletUI;
 using TaleWorlds.MountAndBlade.ViewModelCollection.Order;
@@ -33,6 +34,9 @@ namespace RTSCamera.CommandSystem.Orders
 
         public void ExecuteClickAction()
         {
+            if (CommandSystemLogic.RejectOrderInputWithoutCommandAuthority(Mission.Current))
+                return;
+
             Patch_OrderTroopPlacer.Reset();
             RTSCommandVisualOrder.IsFromClicking = true;
             try
