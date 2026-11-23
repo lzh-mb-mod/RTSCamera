@@ -48,7 +48,8 @@ namespace RTSCamera.View
         public bool IsKeepingElevatedCamera { get; private set; }
         public bool IsElevatedCameraApplied { get; private set; }
 
-        public bool IsElevatedCameraNoticable => IsElevatedCameraEnabled && _resultScale > 5f;
+        public bool IsElevatedCameraNoticable => IsElevatedCameraEnabled && _resultScale > 5f &&
+            (!Mission.IsNavalBattle || IsElevatedCameraApplied);
 
         private bool _elevatedMessageShown = false;
 
@@ -168,7 +169,7 @@ namespace RTSCamera.View
             return Mission.IsNavalBattle && Utilities.Utility.GetPlayerControlledShip(Mission) != null;
         }
 
-        public void EnableElevatedCamera(bool trigger)
+        private void EnableElevatedCamera(bool trigger)
         {
             bool shouldTrigger = trigger && (!IsKeepingElevatedCamera || !_config.KeepOrderUIOpenInElevatedCamera);
             if (IsElevatedCameraEnabled && (!shouldTrigger || _isElevatedCameraTriggered))
@@ -238,7 +239,11 @@ namespace RTSCamera.View
 
         public void OnMissionScreenTick(float dt)
         {
-            if (ShouldEnableElevatedCamera())
+            bool canApply = !Mission.IsNavalBattle ||
+                !(_isOrderViewOpened || IsElevatedCameraApplied) || CanApplyNavalCameraOffset();
+            if (Mission.IsNavalBattle && IsElevatedCameraApplied && !canApply)
+                ReleaseNavalCameraOffset();
+            if (ShouldEnableElevatedCamera() && canApply)
             {
                 EnableElevatedCamera(ShouldTriggerElevatedCamera());
             }
@@ -250,7 +255,7 @@ namespace RTSCamera.View
 
             if (MBCommon.IsPaused || MissionState.Current.Paused)
                 return;
-            if (IsElevatedCameraEnabled && Agent.Main != null)
+            if (IsElevatedCameraEnabled && Agent.Main != null && canApply)
             {
                 HandleInput(dt);
                 if (IsKeepingElevatedCamera)
@@ -258,13 +263,11 @@ namespace RTSCamera.View
                     _riseElapsed += dt;
                     _resultProgress = EvaluateRiseProgress(_riseElapsed);
                     UpdateOffset();
-                    _logic.Mission.SetCustomCameraTargetLocalOffset(_targetLocalOffset);
-                    _logic.Mission.SetCustomCameraLocalOffset(_localOffset);
                     IsElevatedCameraApplied = true;
                 }
             }
             // Camera is falling to player camera.
-            if (IsElevatedCameraApplied && !IsKeepingElevatedCamera)
+            if ((IsElevatedCameraApplied || _resultScale > 0f) && !IsKeepingElevatedCamera)
             {
                 _fallElapsed += dt;
                 _resultProgress = _fallStartProgress * EvaluateFallProgress(_fallElapsed);
@@ -276,17 +279,44 @@ namespace RTSCamera.View
                     _riseElapsed = 0f;
                     _fallElapsed = 0f;
                     _fallStartProgress = 0f;
-                    IsElevatedCameraApplied = false;
-
                     _inputScale = 0f;
                     _targetScale = 0f;
-                }
-                if (!IsPlayerControllingShip())
-                {
-                    _logic.Mission.SetCustomCameraTargetLocalOffset(_targetLocalOffset);
-                    _logic.Mission.SetCustomCameraLocalOffset(_localOffset);
+                    _targetLocalOffset = Vec3.Zero;
+                    _localOffset = Vec3.Zero;
                 }
             }
+        }
+
+        public void OnPreDisplayMissionTick()
+        {
+            if (!IsElevatedCameraApplied)
+                return;
+            if (Mission.IsNavalBattle && !CanApplyNavalCameraOffset())
+            {
+                ReleaseNavalCameraOffset();
+                return;
+            }
+            _logic.Mission.SetCustomCameraTargetLocalOffset(_targetLocalOffset);
+            _logic.Mission.SetCustomCameraLocalOffset(_localOffset);
+            if (!IsKeepingElevatedCamera && _resultScale == 0f)
+                IsElevatedCameraApplied = false;
+        }
+
+        private bool CanApplyNavalCameraOffset()
+        {
+            var screen = Utility.GetMissionScreen();
+            return Agent.Main != null && Agent.Main.IsActive() && !_logic.Mission.CameraIsFirstPerson &&
+                !_logic.SwitchFreeCameraLogic.IsSpectatorCamera && !CommandBattleBehavior.CommandMode &&
+                !IsPlayerControllingShip() && !Patch_MissionShipControlView.IsShipCameraActive(_logic.Mission) &&
+                screen != null && screen.GetSpectatingData(screen.CombatCamera.Position).AgentToFollow == Agent.Main;
+        }
+
+        private void ReleaseNavalCameraOffset()
+        {
+            // A handover releases writing rights immediately, including the final zero.
+            IsElevatedCameraApplied = false;
+            _doNotTriggerElevatedCameraWhenOrderIsOpen = true;
+            DisableElevatedCamera();
         }
 
         public void RefreshTimingParameters()
