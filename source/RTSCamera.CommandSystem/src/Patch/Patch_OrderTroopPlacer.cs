@@ -791,6 +791,16 @@ namespace RTSCamera.CommandSystem.Patch
             if (!____initialized)
                 return false;
 
+            if (CommandSystemLogic.RejectOrderInputWithoutCommandAuthority(__instance.Mission))
+            {
+                Reset(ref ____isMouseDown, ref ____formationDrawingMode, ref ____formationDrawingStartingPosition,
+                    ref ____formationDrawingStartingPointOfMouse, ref ____formationDrawingStartingTime,
+                    ref ____mouseOverFormation, ref _clickedFormation);
+                _wasSelectFormationKeyDown = false;
+                _wasDragCameraKeyDown = false;
+                return false;
+            }
+
             _activeCursorState.SetValue(__instance,
                 (CursorState)_getCursorState.Invoke(__instance, new object[] { }));
             if (!CanUpdate(__instance, ____orderController))
@@ -964,7 +974,9 @@ namespace RTSCamera.CommandSystem.Patch
             ____wasDrawnPreviousFrame = ____isDrawnThisFrame;
 
             _wasDragCameraKeyDown = isCameraDragKeyDown;
-            _wasSelectFormationKeyDown = isSelectFormationKeyDown;
+            // A held key after authority recovery is not a new selection gesture.
+            _wasSelectFormationKeyDown = isSelectFormationKeyDown &&
+                (_wasSelectFormationKeyDown || isSelectFormationKeyPressed);
             return false;
         }
 

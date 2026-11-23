@@ -80,12 +80,20 @@ namespace RTSCamera.Patch.Fix
 
         public static bool Prefix_CheckCanBeOpened(MissionOrderVM __instance, bool displayMessage, ref bool __result)
         {
+            if (Agent.Main != null && (Agent.Main.Health <= 0f || !Agent.Main.IsActive()))
+            {
+                __result = false;
+                if (displayMessage)
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        new TextObject("{=GMhOZGnb}Cannot issue order while dead.").ToString()));
+                return false;
+            }
+
             // Free camera intentionally permits the order UI while the AI controls MainAgent and while the mission is ending.
             if (Agent.Main != null && !Agent.Main.IsPlayerControlled && Mission.Current
                 .GetMissionBehavior<RTSCameraLogic>()?.SwitchFreeCameraLogic.IsSpectatorCamera == true)
             {
-                __result = __instance.Team.HasBots && __instance.PlayerHasAnyTroopUnderThem &&
-                           (__instance.Team.IsPlayerGeneral || __instance.Team.IsPlayerSergeant);
+                __result = HasCommandAuthority(__instance);
                 if (!__result && displayMessage)
                 {
                     InformationManager.DisplayMessage(new InformationMessage(
@@ -105,7 +113,8 @@ namespace RTSCamera.Patch.Fix
 
         public static bool HasCommandAuthority(MissionOrderVM __instance)
         {
-            if (__instance == null || Agent.Main == null || Mission.Current == null)
+            if (__instance == null || Agent.Main == null || Agent.Main.Health <= 0f ||
+                !Agent.Main.IsActive() || Mission.Current == null)
                 return false;
 
             var team = __instance.Team;

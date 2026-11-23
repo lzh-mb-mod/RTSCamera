@@ -1,4 +1,4 @@
-﻿using MissionSharedLibrary.Utilities;
+using MissionSharedLibrary.Utilities;
 using RTSCamera.CommandSystem.AgentComponents;
 using RTSCamera.CommandSystem.Config;
 using RTSCamera.CommandSystem.Config.HotKey;
@@ -116,6 +116,14 @@ namespace RTSCamera.CommandSystem.Logic
             GroundMarkerColorSubLogic.OnMovementOrderChanged(appliedFormations);
         }
 
+        // Shared exit point for the order menu, targeting modes and transfer input. It runs the full
+        // cleanup once on the authority transition, then only closes a menu that is still open.
+        internal static bool RejectOrderInputWithoutCommandAuthority(Mission mission)
+        {
+            return mission?.GetMissionBehavior<CommandSystemLogic>()?
+                .TryExitOrderInteractionWithoutCommandAuthority(
+                    MissionSharedLibrary.Utilities.Utility.GetMissionOrderVM(mission)) == true;
+        }
 
         internal bool TryExitOrderInteractionWithoutCommandAuthority(MissionOrderVM orderVm)
         {
@@ -152,7 +160,7 @@ namespace RTSCamera.CommandSystem.Logic
 
         private static bool HasCommandAuthority(MissionOrderVM orderVm)
         {
-            if (orderVm == null || Agent.Main == null)
+            if (orderVm == null || Agent.Main == null || Agent.Main.Health <= 0f || !Agent.Main.IsActive())
                 return false;
 
             var team = orderVm.Team;

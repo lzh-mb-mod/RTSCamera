@@ -1,4 +1,4 @@
-﻿using HarmonyLib;
+using HarmonyLib;
 using MissionSharedLibrary.Utilities;
 using RTSCamera.CommandSystem.Config;
 using RTSCamera.CommandSystem.Config.HotKey;
@@ -52,7 +52,8 @@ namespace RTSCamera.CommandSystem.Patch
                 harmony.Patch(
                 typeof(GauntletOrderUIHandler).GetMethod("TickInput",
                     BindingFlags.NonPublic | BindingFlags.Instance),
-                    prefix: new HarmonyMethod(typeof(Patch_GauntletOrderUIHandler).GetMethod(nameof(Prefix_TickInput), BindingFlags.Static | BindingFlags.NonPublic)),
+                    prefix: new HarmonyMethod(typeof(Patch_GauntletOrderUIHandler).GetMethod(
+                        nameof(Prefix_PrepareOrderInput), BindingFlags.Static | BindingFlags.NonPublic)),
                     transpiler: new HarmonyMethod(typeof(Patch_GauntletOrderUIHandler).GetMethod(
                         nameof(Transpile_TickInput), BindingFlags.Static | BindingFlags.Public)));
 
@@ -91,19 +92,10 @@ namespace RTSCamera.CommandSystem.Patch
 
         }
 
-        private static bool Prefix_TickInput(GauntletOrderUIHandler __instance, ref bool ____isReceivingInput,
-            ref bool ____holdHandled, ref float ____holdTime, MissionOrderVM ____dataSource)
+        private static void Prefix_PrepareOrderInput(GauntletOrderUIHandler __instance)
         {
-            if (!TryExitOrderInteractionWithoutCommandAuthority(__instance))
-                return true;
-
-            ____isReceivingInput = false;
-            // Consume the old press through authority recovery; a release permits the next new press.
-            ____holdHandled = __instance.Input.IsGameKeyDown(87);
-            ____holdTime = 0f;
-            if (____dataSource != null)
-                ____dataSource.IsHolding = false;
-            return false;
+            // Release stale interactions before native input; preserve its rejection and hold handling.
+            TryExitOrderInteractionWithoutCommandAuthority(__instance);
         }
 
         private static bool TryExitOrderInteractionWithoutCommandAuthority(GauntletOrderUIHandler __instance)

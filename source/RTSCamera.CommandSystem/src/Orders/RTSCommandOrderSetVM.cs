@@ -1,5 +1,6 @@
 ﻿using RTSCamera.CommandSystem.Patch;
 using TaleWorlds.Library;
+using RTSCamera.CommandSystem.Logic;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.MountAndBlade.GauntletUI;
 using TaleWorlds.MountAndBlade.ViewModelCollection.Order;
@@ -14,6 +15,9 @@ namespace RTSCamera.CommandSystem.Orders
         }
         public void ExecuteClickAction()
         {
+            if (CommandSystemLogic.RejectOrderInputWithoutCommandAuthority(Mission.Current))
+                return;
+
             Patch_OrderTroopPlacer.Reset();
             if (OrderSet.IsSoloOrder)
             {
