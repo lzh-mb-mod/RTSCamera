@@ -55,7 +55,7 @@ namespace RTSCamera.Patch
         // Use mouse position instead of screen center to target formation.
         public static bool Prefix_GetFormationDistanceToCenter(MissionFormationTargetSelectionHandler __instance, Formation formation, Vec3 cameraPosition, ref float __result)
         {
-            if (__instance.MissionScreen.OrderFlag.FocusedOrderableObject != null)
+            if (__instance.MissionScreen.OrderFlag?.FocusedOrderableObject != null)
             {
                 __result = int.MaxValue;
                 return false;
@@ -93,7 +93,7 @@ namespace RTSCamera.Patch
         // Use mouse position instead of screen center to target formation.
         public static bool Prefix_TryGetFormationDistanceToCenter(MissionFormationTargetSelectionHandler __instance, Formation formation, Vec3 cameraPosition, ref bool isFormationFocusable, ref float distanceToScreenCenter)
         {
-            if (__instance.MissionScreen.OrderFlag.FocusedOrderableObject != null)
+            if (__instance.MissionScreen.OrderFlag?.FocusedOrderableObject != null)
             {
                 distanceToScreenCenter = int.MaxValue;
                 isFormationFocusable = false;

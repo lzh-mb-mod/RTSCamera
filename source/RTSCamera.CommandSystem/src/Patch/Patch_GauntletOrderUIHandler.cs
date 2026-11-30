@@ -313,7 +313,7 @@ namespace RTSCamera.CommandSystem.Patch
                             }
                             break;
                         }
-                        var focusedOrderableObject = __instance.MissionScreen.OrderFlag.FocusedOrderableObject;
+                        var focusedOrderableObject = __instance.MissionScreen.OrderFlag?.FocusedOrderableObject;
                         if (focusedOrderableObject != null)
                         {
                             selectedFormations = selectedFormations.ToList();
